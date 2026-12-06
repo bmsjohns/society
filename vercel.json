@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/retention",
       "schedule": "17 3 * * *"
+    },
+    {
+      "path": "/api/cron/airtable-mirror",
+      "schedule": "41 4 * * *"
     }
   ],
   "buildCommand": "npm run vercel-build",

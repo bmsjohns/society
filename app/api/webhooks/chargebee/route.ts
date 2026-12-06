@@ -1,11 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
+import { mirrorMember } from "@/lib/airtable-mirror";
+import { giveCard, nextSpare, sparesLeft } from "@/lib/cards";
 import { CbEvent, MemberPatch, patchFromEvent } from "@/lib/chargebee";
 import { db } from "@/lib/db";
+import { fmtDayMonth } from "@/lib/time";
 
-// Chargebee → Settings → Webhooks: URL https://<host>/api/webhooks/chargebee with Basic auth
-// set to CHARGEBEE_WEBHOOK_USER / CHARGEBEE_WEBHOOK_PASSWORD. Replaces the Make → Airtable sync,
-// and covers cancellations, failed payments and renewals, not just new members.
+// Chargebee → Settings → Webhooks: URL https://scan.prologuebooks.co.uk/api/webhooks/chargebee with Basic auth
+// set to CHARGEBEE_WEBHOOK_USER / CHARGEBEE_WEBHOOK_PASSWORD. This is the only route members come in by:
+// the scan app is the master copy and mirrors every change to Airtable (lib/airtable-mirror.ts).
+// A new member is given the lowest-numbered spare printed card straight away.
 
 const list = (v?: string) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -36,16 +40,46 @@ export async function POST(req: Request) {
 
   const sql = db();
   const set = Object.fromEntries(COLS.filter((c) => patch[c] !== undefined).map((c) => [c, patch[c]]));
+  if (set.email) set.email = String(set.email).trim().toLowerCase();
+
+  // 1. Known Chargebee customer: update.
   const [existing] = await sql`select id from members where chargebee_customer_id = ${patch.chargebee_customer_id}`;
   if (existing) {
     if (Object.keys(set).length) await sql`update members set ${sql(set as never)} where id = ${existing.id}`;
+    await mirrorMember(existing.id);
     return NextResponse.json({ updated: existing.id });
   }
   // Only a subscription event creates a member (a bare customer_created may never subscribe).
   if (!event.content.subscription) return NextResponse.json({ ignored: true });
+
+  // 2. Someone added by hand before Chargebee knew them (same email, no Chargebee ID): link, don't duplicate.
+  if (set.email) {
+    const [manual] = await sql`select id from members where lower(email) = ${set.email} and chargebee_customer_id is null limit 1`;
+    if (manual) {
+      await sql`update members set ${sql({ ...set, chargebee_customer_id: patch.chargebee_customer_id } as never)} where id = ${manual.id}`;
+      await mirrorMember(manual.id);
+      return NextResponse.json({ linked: manual.id });
+    }
+  }
+
+  // 3. New member: create them and give them the next spare card in one go.
   const row = { ...set, chargebee_customer_id: patch.chargebee_customer_id, join_date: patch.join_date ?? null };
-  const [created] = await sql`insert into members ${sql(row as never)}
-    on conflict (chargebee_customer_id) do nothing returning id`;
-  // No code is issued here: new members are handed a spare printed card, which a manager links to them.
-  return NextResponse.json({ created: created?.id ?? null });
+  const result = await sql.begin(async (tx) => {
+    const [created] = await tx`insert into members ${tx(row as never)}
+      on conflict (chargebee_customer_id) do nothing returning id`;
+    if (!created) return null; // another event for the same customer got there first
+    const spare = await nextSpare(tx);
+    const card = spare ? await giveCard(tx, spare, created.id) : null;
+    return { id: created.id as string, card };
+  });
+  if (!result) return NextResponse.json({ created: null });
+
+  const today = fmtDayMonth(new Date());
+  const notes = result.card
+    ? `Joined ${today}. Card ${result.card.cardNumber} given automatically: hand out printed card ${result.card.cardNumber}.`
+    : `Joined ${today}. No spare cards were left, so no card yet. Order more cards.`;
+  await mirrorMember(result.id, { notes });
+  const left = await sparesLeft(sql);
+  if (left < 5) console.warn(`[cards] only ${left} spare cards left`);
+  return NextResponse.json({ created: result.id, card: result.card?.cardNumber ?? null, sparesLeft: left });
 }

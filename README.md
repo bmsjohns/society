@@ -51,3 +51,15 @@ npm test                        # with DATABASE_URL set, includes the concurrenc
 ```
 
 Demo codes for testing with a keyboard or a QR generator: `PS-7F3K9Q2M` (Sarah, founding), `PS-TW8GRACE` (grace), `PS-EM4LAPSE` (lapsed), `PS-PS2BDAY9` (birthday month), `PS-AB6ALEX7`, `PS-MH3DONE4` (drink used), `PS-OLDCARD2` (revoked). USB and Bluetooth barcode scanners that type the code and press Enter also work on every scan screen.
+
+
+## How members and cards flow (Dec 2026)
+
+1. Someone joins in Chargebee. Chargebee calls `/api/webhooks/chargebee` (Basic auth).
+2. The scan app creates the member and gives them the **lowest-numbered spare printed card**. They take that card's member number, so staff hand out spare cards in number order.
+3. The member is mirrored to the Prologue Society Airtable base through the Make scenario "Prologue Society – scan app → Airtable members". The spare's placeholder row ("Unassigned card NN") becomes their row, with a note saying which card to hand out.
+4. Every later Chargebee event (renewal, failed payment, cancellation) updates the app and is mirrored to Airtable the same way. A daily cron re-sends anything changed in the last day.
+
+The scan app is the master copy. Edits made only in Airtable to the mirrored fields (name, email, phone, tier, billing, status, dates, Chargebee IDs) are overwritten on the next change. Airtable-only fields (letters, benefit ticks, notes added by staff) are left alone, apart from the one-off note when a card is given.
+
+If spares run out, new members are still created (no card) and get a new Airtable row; give them a card later by scanning a fresh spare in the app as a manager.

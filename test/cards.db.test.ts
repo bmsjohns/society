@@ -94,6 +94,17 @@ describe.skipIf(!enabled)("Chargebee webhook gives new members the next spare ca
     expect(m.airtable_record_id).toBe(nextNewId);
   });
 
+  it("a second Chargebee customer sharing an email (a couple) still works, email stays on the first", async () => {
+    const r1 = await hook({ ...subEvent("cus_t5", "couple@cards.test"), id: "e5" });
+    expect(r1.status).toBe(200);
+    const r2 = await hook({ ...subEvent("cus_t6", "couple@cards.test"), id: "e6" });
+    expect(r2.status).toBe(200);
+    const r3 = await hook({ ...subEvent("cus_t6", "couple@cards.test", "subscription_renewed"), id: "e7" });
+    expect(r3.status).toBe(200);
+    const rows = await sql`select chargebee_customer_id, email from members where chargebee_customer_id in ('cus_t5','cus_t6') order by 1`;
+    expect(rows).toEqual([{ chargebee_customer_id: "cus_t5", email: "couple@cards.test" }, { chargebee_customer_id: "cus_t6", email: null }]);
+  });
+
   it("rejects a request without the Chargebee password", async () => {
     const res = await POST(new Request("http://x", { method: "POST", body: "{}" }));
     expect(res.status).toBe(401);

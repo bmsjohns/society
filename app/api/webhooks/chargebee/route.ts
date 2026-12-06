@@ -42,9 +42,19 @@ export async function POST(req: Request) {
   const set = Object.fromEntries(COLS.filter((c) => patch[c] !== undefined).map((c) => [c, patch[c]]));
   if (set.email) set.email = String(set.email).trim().toLowerCase();
 
+  // Emails are unique in the app, but Chargebee lets two people share one (e.g. a couple).
+  // If someone else already has it, keep it on them and leave this member's email alone.
+  const dropSharedEmail = async (selfId: string | null) => {
+    if (!set.email) return;
+    const [other] = await sql`select id from members where lower(email) = ${set.email}
+      and (${selfId}::uuid is null or id <> ${selfId}::uuid) and chargebee_customer_id is distinct from ${patch.chargebee_customer_id} limit 1`;
+    if (other) delete set.email;
+  };
+
   // 1. Known Chargebee customer: update.
   const [existing] = await sql`select id from members where chargebee_customer_id = ${patch.chargebee_customer_id}`;
   if (existing) {
+    await dropSharedEmail(existing.id);
     if (Object.keys(set).length) await sql`update members set ${sql(set as never)} where id = ${existing.id}`;
     await mirrorMember(existing.id);
     return NextResponse.json({ updated: existing.id });
@@ -63,6 +73,7 @@ export async function POST(req: Request) {
   }
 
   // 3. New member: create them and give them the next spare card in one go.
+  await dropSharedEmail(null);
   const row = { ...set, chargebee_customer_id: patch.chargebee_customer_id, join_date: patch.join_date ?? null };
   const result = await sql.begin(async (tx) => {
     const [created] = await tx`insert into members ${tx(row as never)}

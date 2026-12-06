@@ -39,8 +39,11 @@ export function fieldsFor(m: MemberRow): AirtableFields {
   };
 }
 
+/** Set only when someone has just joined: Make then emails the team (ben@, chloe@, ellie@). */
+export type NewMemberNotice = { joined: string; cardNumber: number | null; sparesLeft: number };
+
 /** Send one record to Make. Returns the Airtable record ID, or null if the mirror isn't configured or failed. */
-export async function sendToAirtable(recordId: string | null, fields: AirtableFields): Promise<string | null> {
+export async function sendToAirtable(recordId: string | null, fields: AirtableFields, newMember?: NewMemberNotice): Promise<string | null> {
   const url = process.env.MAKE_AIRTABLE_HOOK_URL;
   const secret = process.env.MAKE_AIRTABLE_SECRET;
   if (!url || !secret) return null;
@@ -50,7 +53,7 @@ export async function sendToAirtable(recordId: string | null, fields: AirtableFi
     const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ secret, recordId: recordId ?? undefined, fields: clean }),
+      body: JSON.stringify({ secret, recordId: recordId ?? undefined, fields: clean, newMember }),
       signal: AbortSignal.timeout(15_000),
     });
     const text = await res.text();
@@ -64,7 +67,9 @@ export async function sendToAirtable(recordId: string | null, fields: AirtableFi
 }
 
 /** Mirror a member's current details to Airtable, remembering the record ID the first time. */
-export async function mirrorMember(memberId: string, extra: Pick<AirtableFields, "notes"> = {}, sql: postgres.Sql = db()) {
+export async function mirrorMember(
+  memberId: string, extra: Pick<AirtableFields, "notes"> = {}, sql: postgres.Sql = db(), newMember?: NewMemberNotice,
+) {
   const [m] = await sql<MemberRow[]>`
     select id, first_name, last_name, full_name, email, phone, tier, billing, subscription_status, join_date, next_renewal,
       chargebee_customer_id, chargebee_subscription_id, chargebee_plan, airtable_record_id
@@ -72,7 +77,7 @@ export async function mirrorMember(memberId: string, extra: Pick<AirtableFields,
   if (!m) return null;
   // Nothing to match a brand new Airtable row on without a Chargebee ID; skip rather than duplicate.
   if (!m.airtable_record_id && !m.chargebee_customer_id) return null;
-  const id = await sendToAirtable(m.airtable_record_id, { ...fieldsFor(m), ...extra });
+  const id = await sendToAirtable(m.airtable_record_id, { ...fieldsFor(m), ...extra }, newMember);
   if (id && id !== m.airtable_record_id) {
     // Guarded: if that Airtable row is already linked to someone else, keep going and say so.
     await sql`update members set airtable_record_id = ${id} where id = ${memberId} and airtable_record_id is null

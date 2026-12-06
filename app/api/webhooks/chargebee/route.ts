@@ -89,8 +89,8 @@ export async function POST(req: Request) {
   const notes = result.card
     ? `Joined ${today}. Card ${result.card.cardNumber} given automatically: hand out printed card ${result.card.cardNumber}.`
     : `Joined ${today}. No spare cards were left, so no card yet. Order more cards.`;
-  await mirrorMember(result.id, { notes });
   const left = await sparesLeft(sql);
   if (left < 5) console.warn(`[cards] only ${left} spare cards left`);
+  await mirrorMember(result.id, { notes }, sql, { joined: today, cardNumber: result.card?.cardNumber ?? null, sparesLeft: left });
   return NextResponse.json({ created: result.id, card: result.card?.cardNumber ?? null, sparesLeft: left });
 }

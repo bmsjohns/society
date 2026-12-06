@@ -11,7 +11,7 @@ describe.skipIf(!enabled)("Chargebee webhook gives new members the next spare ca
   const { db } = await import("@/lib/db");
   const { POST } = await import("@/app/api/webhooks/chargebee/route");
   const sql = db();
-  const sent: { recordId?: string; fields: Record<string, string> }[] = [];
+  const sent: { recordId?: string; fields: Record<string, string>; newMember?: { cardNumber: number | null; sparesLeft: number } }[] = [];
   let n = 0;
   const nextNewId = "recNEWAIRTABLE001";
 
@@ -59,6 +59,7 @@ describe.skipIf(!enabled)("Chargebee webhook gives new members the next spare ca
     expect(sent[0].recordId).toBe("recSPARETEST00001");
     expect(sent[0].fields).toMatchObject({ fullName: "Test cus_t1", status: "Active", tier: "Founding", billing: "Annual", chargebeeCustomerId: "cus_t1" });
     expect(sent[0].fields.notes).toContain("hand out printed card 901");
+    expect(sent[0].newMember).toMatchObject({ cardNumber: 901 });
   });
 
   it("later events for the same customer update and re-mirror, without taking another card", async () => {
@@ -69,6 +70,7 @@ describe.skipIf(!enabled)("Chargebee webhook gives new members the next spare ca
     expect(spare.member_id).toBeNull();
     expect(sent[0]).toMatchObject({ recordId: "recSPARETEST00001", fields: { status: "Cancelled" } });
     expect(sent[0].fields.notes).toBeUndefined();
+    expect(sent[0].newMember).toBeUndefined(); // no "new member" email for updates
   });
 
   it("links a member added by hand (same email, no Chargebee ID) instead of duplicating", async () => {
@@ -90,6 +92,7 @@ describe.skipIf(!enabled)("Chargebee webhook gives new members the next spare ca
     const res = await (await hook(subEvent("cus_t4", "four@cards.test"))).json();
     expect(res.card).toBeNull();
     expect(sent[0].recordId).toBeUndefined();
+    expect(sent[0].newMember).toMatchObject({ cardNumber: null, sparesLeft: 0 });
     const [m] = await sql`select airtable_record_id from members where chargebee_customer_id = 'cus_t4'`;
     expect(m.airtable_record_id).toBe(nextNewId);
   });
